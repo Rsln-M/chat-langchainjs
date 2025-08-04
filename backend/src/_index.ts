@@ -180,7 +180,7 @@ export async function index(options: {
       limit: cleanupBatchSize,
     });
 
-    while (uidsToDelete.length) {
+    while (uidsToDelete && uidsToDelete.length) {
       // First delete from vector store.
       await vectorStore.delete({
         ids: uidsToDelete,

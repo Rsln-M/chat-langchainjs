@@ -1,88 +1,116 @@
 /* eslint-disable no-process-env */
-import weaviate, { ApiKey, WeaviateClient } from "weaviate-ts-client";
-import { DocumentInterface } from "@langchain/core/documents";
-import { RecursiveUrlLoader } from "langchain/document_loaders/web/recursive_url";
+// import { DocumentInterface } from "@langchain/core/documents";
+// import { RecursiveUrlLoader } from "langchain/document_loaders/web/recursive_url";
 import { RecursiveCharacterTextSplitter } from "langchain/text_splitter";
 import { OpenAIEmbeddings } from "@langchain/openai";
-import { Embeddings } from "@langchain/core/embeddings";
-import { WeaviateStore } from "@langchain/weaviate";
+// import { Embeddings } from "@langchain/core/embeddings";
 import { PostgresRecordManager } from "@langchain/community/indexes/postgres";
-import { SitemapLoader } from "langchain/document_loaders/web/sitemap";
+// import { SitemapLoader } from "langchain/document_loaders/web/sitemap";
 import { index } from "./_index.js";
+import { Client } from "pg";
+import { PGVectorStore } from "@langchain/community/vectorstores/pgvector"; 
+import {config} from "./config.js"
+import { CheerioWebBaseLoader } from "@langchain/community/document_loaders/web/cheerio";
+import { Document } from "@langchain/core/documents";
+import { XMLParser } from "fast-xml-parser";
 
 /**
  * Load all of the LangSmith documentation via the
  * `RecursiveUrlLoader` and return the documents.
  * @returns {Promise<Array<DocumentInterface>>}
  */
-async function loadLangSmithDocs(): Promise<Array<DocumentInterface>> {
-  const loader = new RecursiveUrlLoader("https://docs.smith.langchain.com/", {
-    maxDepth: 8,
-    timeout: 600,
-  });
-  return loader.load();
-}
+// async function loadLangSmithDocs(): Promise<Array<DocumentInterface>> {
+//   const loader = new RecursiveUrlLoader("https://docs.smith.langchain.com/", {
+//     maxDepth: 8,
+//     timeout: 600,
+//   });
+//   return loader.load();
+// }
 
-/**
- * Load all of the LangChain.js API references via
- * the `RecursiveUrlLoader` and return the documents.
- * @returns {Promise<Array<DocumentInterface>>}
- */
-async function loadAPIDocs(): Promise<Array<DocumentInterface>> {
-  const loader = new RecursiveUrlLoader(
-    "https://api.js.langchain.com/index.html/",
-    {
-      maxDepth: 8,
-      timeout: 600,
-    }
-  );
-  return loader.load();
-}
+// /**
+//  * Load all of the LangChain.js API references via
+//  * the `RecursiveUrlLoader` and return the documents.
+//  * @returns {Promise<Array<DocumentInterface>>}
+//  */
+// async function loadAPIDocs(): Promise<Array<DocumentInterface>> {
+//   const loader = new RecursiveUrlLoader(
+//     "https://api.js.langchain.com/index.html/",
+//     {
+//       maxDepth: 8,
+//       timeout: 600,
+//     }
+//   );
+//   return loader.load();
+// }
 
-/**
- * Load all of the LangChain docs via the sitemap.
- * @returns {Promise<Array<DocumentInterface>>}
- */
-async function loadLangChainDocs(): Promise<Array<DocumentInterface>> {
-  const loader = new SitemapLoader("https://js.langchain.com/");
-  return loader.load();
-}
+// /**
+//  * Load all of the LangChain docs via the sitemap.
+//  * @returns {Promise<Array<DocumentInterface>>}
+//  */
+// async function loadLangChainDocs(): Promise<Array<DocumentInterface>> {
+//   const loader = new SitemapLoader("https://js.langchain.com/");
+//   return loader.load();
+// }
 
-function getEmbeddingsModel(): Embeddings {
+function getEmbeddingsModel() {
   return new OpenAIEmbeddings();
 }
 
 async function ingestDocs() {
   if (
-    !process.env.WEAVIATE_API_KEY ||
-    !process.env.WEAVIATE_URL ||
-    !process.env.WEAVIATE_INDEX_NAME
+    !process.env.POSTGRES_URL ||
+    !process.env.POSTGRES_TABLE_NAME
   ) {
     throw new Error(
-      "WEAVIATE_API_KEY, WEAVIATE_URL, and WEAVIATE_INDEX_NAME must be set in the environment"
+      "POSTGRES_URL, and POSTGRES_TABLE_NAME must be set in the environment"
     );
   }
 
-  const smithDocs = await loadLangSmithDocs();
-  console.debug(`Loaded ${smithDocs.length} docs from LangSmith`);
-  const apiDocs = await loadAPIDocs();
-  console.debug(`Loaded ${apiDocs.length} docs from API`);
-  const langchainDocs = await loadLangChainDocs();
-  console.debug(`Loaded ${langchainDocs.length} docs from documentation`);
+  // const smithDocs = await loadLangSmithDocs();
+  // console.debug(`Loaded ${smithDocs.length} docs from LangSmith`);
+  // const apiDocs = await loadAPIDocs();
+  // console.debug(`Loaded ${apiDocs.length} docs from API`);
+  // const langchainDocs = await loadLangChainDocs();
+  // console.debug(`Loaded ${langchainDocs.length} docs from documentation`);
 
-  if (!smithDocs.length || !apiDocs.length || !langchainDocs.length) {
-    process.exit(1);
+  // if (!smithDocs.length || !apiDocs.length || !langchainDocs.length) {
+  //   process.exit(1);
+  // }
+
+  // Step 1: Fetch and parse the sitemap
+  const sitemapUrl = "https://docs.everydrone.io/sitemap.xml";  // or original source with placeholder
+  const rawXml = await fetch(sitemapUrl).then((res) => res.text());
+
+  const parser = new XMLParser();
+  const sitemap = parser.parse(rawXml);
+
+  // Step 2: Extract and fix URLs
+  const rawUrls: string[] = sitemap.urlset.url.map((entry: any) => entry.loc);
+  const urls = rawUrls
+      .map((url) =>
+          url.replace("your-docusaurus-site.example.com", "docs.everydrone.io"))
+      .filter((val) => val.startsWith("https://docs.everydrone.io/docs/"));
+
+  // Step 3: Load the docs using WebLoader and split them
+  // Collect all Documents from all URLs together
+  const allDocs: Document<Record<string, any>>[]  = [];
+
+  for (const url of urls) {
+    try {
+      const cheerioLoader = new CheerioWebBaseLoader(url);
+      const docs = await cheerioLoader.load();
+      allDocs.push(...docs); // spread to flatten
+    } catch (e) {
+      console.error(`Failed to load ${url}:`, e);
+    }
   }
 
   const textSplitter = new RecursiveCharacterTextSplitter({
     chunkOverlap: 200,
     chunkSize: 4000,
   });
-  const docsTransformed = await textSplitter.splitDocuments([
-    ...smithDocs,
-    ...apiDocs,
-    ...langchainDocs,
-  ]);
+
+  const docsTransformed = await textSplitter.splitDocuments(allDocs);
 
   // We try to return 'source' and 'title' metadata when querying vector store and
   // Weaviate will error at query time if one of the attributes is missing from a
@@ -98,18 +126,13 @@ async function ingestDocs() {
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const weaviateClient = (weaviate as any).client({
-    scheme: "https",
-    host: process.env.WEAVIATE_URL,
-    apiKey: new ApiKey(process.env.WEAVIATE_API_KEY),
-  }) as WeaviateClient;
+  const pgClient = new Client({
+    connectionString: process.env.PGVECTOR_DB_URL, // Set this in .env
+  });
+  await pgClient.connect();
 
   const embeddings = getEmbeddingsModel();
-  const vectorStore = new WeaviateStore(embeddings, {
-    client: weaviateClient,
-    indexName: process.env.WEAVIATE_INDEX_NAME,
-    textKey: "text",
-  });
+  const vectorStore = await PGVectorStore.initialize(embeddings, config);
 
   const connectionOptions = process.env.RECORD_MANAGER_DB_URL
     ? {
@@ -124,7 +147,7 @@ async function ingestDocs() {
       };
 
   const recordManager = new PostgresRecordManager(
-    `weaviate/${process.env.WEAVIATE_INDEX_NAME}`,
+    `postgres/${process.env.POSTGRES_TABLE_NAME}`,
     {
       postgresConnectionOptions: connectionOptions,
     }
@@ -148,16 +171,11 @@ async function ingestDocs() {
   );
 
   try {
-    const { data: numVecsData } = await weaviateClient.graphql
-      .aggregate()
-      .withClassName(process.env.WEAVIATE_INDEX_NAME)
-      .withFields("meta { count }")
-      .do();
-    const numVecs =
-      numVecsData.Aggregate[process.env.WEAVIATE_INDEX_NAME][0].meta.count;
+    const res = await pgClient.query(`SELECT COUNT(*) FROM ${process.env.PGVECTOR_TABLE_NAME}`);
+    const numVecs = parseInt(res.rows[0].count, 10);
     console.log(`LangChain now has this many vectors: ${numVecs}`);
   } catch (e) {
-    console.error("Failed to fetch total vectors.");
+    console.error(`Failed to fetch total vectors. ${e}`);
   }
 }
 
